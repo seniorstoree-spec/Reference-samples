@@ -3807,7 +3807,7 @@
                         }
                     }
                 },
-                addCatalogProduct() {
+                async addCatalogProduct() {
                     const prodName = this.catalogForm.name.trim();
                     if (!prodName) return;
                     
@@ -3816,32 +3816,56 @@
                         return;
                     }
                     
-                    // Convert the entered value to months for internal calculations
-                    let months = this.catalogForm.shelfLifeMonths;
+                    const value = Number(this.catalogForm.shelfLifeMonths);
                     const unit = this.catalogForm.shelfLifeUnit;
+                    if (!Number.isInteger(value) || value < 1 || !['Days', 'Months', 'Years'].includes(unit)) {
+                        this.showToast(this.lang === 'ar' ? 'أدخل مدة صلاحية ووحدة صحيحتين.' : 'Enter a valid shelf-life value and unit.', 'error');
+                        return;
+                    }
+
+                    // Convert the entered value to months for internal calculations
+                    let months = value;
                     if (unit === 'Days') {
-                        months = Math.ceil(months / 30);
+                        months = Math.ceil(value / 30);
                     } else if (unit === 'Years') {
-                        months = months * 12;
+                        months = value * 12;
                     }
                     // Store both the converted months and the original value in the appropriate column for UI display
                     const newItem = {
                         name: prodName,
                         shelfLifeMonths: months, // used for expiration calculations
                         shelfLifeUnit: unit,
-                        expMonth: unit === 'Months' ? this.catalogForm.shelfLifeMonths : null,
-                        expDay: unit === 'Days' ? this.catalogForm.shelfLifeMonths : null,
-                        expYear: unit === 'Years' ? this.catalogForm.shelfLifeMonths : null
+                        expMonth: unit === 'Months' ? value : null,
+                        expDay: unit === 'Days' ? value : null,
+                        expYear: unit === 'Years' ? value : null
                     };
                     // New products must always appear at the very top of the directory.
                     // Keep the existing order of all previous products unchanged.
                     this.productCatalog.unshift(newItem);
+                    let saved = false;
+                    try {
+                        saved = await this.persistAppState('catalog-add');
+                    } catch (error) {
+                        console.warn('[Catalog] Product save failed.', error);
+                    }
+                    if (!saved) {
+                        const addedIndex = this.productCatalog.indexOf(newItem);
+                        if (addedIndex !== -1) this.productCatalog.splice(addedIndex, 1);
+                        this.catalogForm.name = prodName;
+                        this.catalogForm.shelfLifeMonths = value;
+                        this.catalogForm.shelfLifeUnit = unit;
+                        this.showToast(this.lang === 'ar'
+                            ? 'تعذر حفظ الصنف ومزامنته. بقيت بياناته في النموذج؛ حاول مرة أخرى.'
+                            : 'The product could not be saved or synced. Its form values were kept; please retry.', 'error');
+                        return false;
+                    }
+
                     // Reset form fields
                     this.catalogForm.name = '';
                     this.catalogForm.shelfLifeMonths = 6;
                     this.catalogForm.shelfLifeUnit = 'Months';
                     this.showToast(this.lang === 'ar' ? 'تم حفظ الصنف بنجاح' : 'Product saved successfully');
-                    this.persistAppState();
+                    return true;
                 },
                 startCatalogEdit(index, item) {
                     const unit = item.shelfLifeUnit ||

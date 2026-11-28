@@ -989,8 +989,8 @@
                             </div>
                         </div>
                         <div>
-                            <button type="submit" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-2.5 px-4 rounded-lg shadow transition-colors">
-                                {{ t('saveProduct') }}
+                            <button type="submit" @click.prevent="addCatalogProduct" :disabled="catalogSaving" class="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-60 disabled:cursor-wait text-white font-bold py-2.5 px-4 rounded-lg shadow transition-colors">
+                                {{ catalogSaving ? (lang === 'ar' ? 'جارٍ الحفظ...' : 'Saving...') : t('saveProduct') }}
                             </button>
                         </div>
                     </form>
@@ -1460,6 +1460,9 @@
             </div>
         </div>
 
+        <div v-if="toast.show" role="status" aria-live="polite" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] max-w-[min(92vw,42rem)] rounded-lg px-5 py-3 text-sm font-bold text-white shadow-xl" :class="toast.type === 'error' ? 'bg-red-700' : 'bg-emerald-700'">
+            {{ toast.message }}
+        </div>
     </div>
 
     <script>
@@ -1794,6 +1797,8 @@
                         shelfLifeMonths: 6,
                         shelfLifeUnit: 'Months'
                     },
+                    catalogSaving: false,
+                    _lastPersistError: '',
                     form: {
                         productName: '',
                         batchNumber: '',
@@ -3092,11 +3097,15 @@
                     }
                 },
                 async persistAppState(reason = 'automatic', options = {}) {
+                    this._lastPersistError = '';
                     // Before the first successful shared-state sync, localStorage contains
                     // browser-specific data and must NEVER overwrite the common Supabase row.
                     // This was the root cause of users seeing different datasets after refresh.
                     if (supabaseClient && !this._supabaseInitialSyncCompleted && reason !== 'initial-seed') {
                         console.warn('[Supabase] Save skipped until the shared initial sync completes:', reason);
+                        this._lastPersistError = this.lang === 'ar'
+                            ? 'لم تكتمل مزامنة الحساب الأولية مع الخادم.'
+                            : 'The initial account sync with the server has not completed.';
                         return false;
                     }
                     try {
@@ -3215,6 +3224,9 @@
                             this.samples = serverSamples;
                             localStorage.setItem('QC_ACTIVE_SAMPLES_MASTER_RECORD', JSON.stringify(serverSamples));
                             await this.createStateSnapshot('blocked-destructive-overwrite');
+                            this._lastPersistError = this.lang === 'ar'
+                                ? 'توقف الحفظ لحماية بيانات العينات الموجودة على الخادم.'
+                                : 'The save was blocked to protect existing server sample data.';
                             return false;
                         }
 
@@ -3229,6 +3241,9 @@
                         if (unexpectedMissingCatalogKeys.length > 0 && !reason.startsWith('delete-catalog') && !reason.startsWith('restore-catalog') && !reason.startsWith('permanent-delete-catalog')) {
                             await this.createStateSnapshot('blocked-destructive-catalog-overwrite');
                             console.warn('[Supabase] Catalog save blocked: server contains products missing from local state.', unexpectedMissingCatalogKeys);
+                            this._lastPersistError = this.lang === 'ar'
+                                ? 'توقف الحفظ لحماية أصناف الخادم من الاستبدال.'
+                                : 'The save was blocked to protect the existing server catalog.';
                             return false;
                         }
 
@@ -3249,7 +3264,11 @@
                         localStorage.setItem('QC_PERMANENTLY_DELETED_SAMPLES',JSON.stringify(this.permanentlyDeletedSamples));
                         localStorage.setItem('QC_DELETED_CATALOG',JSON.stringify(this.deletedCatalog));
                         return true;
-                    } catch(error) { console.warn('[Supabase] State save failed; LocalStorage remains the local fallback.',error); return false; }
+                    } catch(error) {
+                        console.warn('[Supabase] State save failed; LocalStorage remains the local fallback.', error);
+                        this._lastPersistError = String(error?.message || error || (this.lang === 'ar' ? 'خطأ غير معروف' : 'Unknown error'));
+                        return false;
+                    }
                 },
 
                 openForgotPasswordModal() {
@@ -3808,6 +3827,7 @@
                     }
                 },
                 async addCatalogProduct() {
+                    if (this.catalogSaving) return false;
                     const prodName = this.catalogForm.name.trim();
                     if (!prodName) return;
                     
@@ -3841,12 +3861,16 @@
                     };
                     // New products must always appear at the very top of the directory.
                     // Keep the existing order of all previous products unchanged.
+                    this.catalogSaving = true;
                     this.productCatalog.unshift(newItem);
+                    this.showToast(this.lang === 'ar' ? 'جارٍ حفظ الصنف...' : 'Saving product...');
                     let saved = false;
                     try {
                         saved = await this.persistAppState('catalog-add');
                     } catch (error) {
                         console.warn('[Catalog] Product save failed.', error);
+                    } finally {
+                        this.catalogSaving = false;
                     }
                     if (!saved) {
                         const addedIndex = this.productCatalog.indexOf(newItem);
@@ -3855,8 +3879,8 @@
                         this.catalogForm.shelfLifeMonths = value;
                         this.catalogForm.shelfLifeUnit = unit;
                         this.showToast(this.lang === 'ar'
-                            ? 'تعذر حفظ الصنف ومزامنته. بقيت بياناته في النموذج؛ حاول مرة أخرى.'
-                            : 'The product could not be saved or synced. Its form values were kept; please retry.', 'error');
+                            ? `تعذر حفظ الصنف: ${this._lastPersistError || 'فشلت المزامنة مع الخادم.'} بقيت بياناته في النموذج؛ حاول مرة أخرى.`
+                            : `Could not save the product: ${this._lastPersistError || 'Server synchronization failed.'} Its form values were kept; please retry.`, 'error');
                         return false;
                     }
 
@@ -3864,6 +3888,7 @@
                     this.catalogForm.name = '';
                     this.catalogForm.shelfLifeMonths = 6;
                     this.catalogForm.shelfLifeUnit = 'Months';
+                    this.catalogSearchQuery = '';
                     this.showToast(this.lang === 'ar' ? 'تم حفظ الصنف بنجاح' : 'Product saved successfully');
                     return true;
                 },

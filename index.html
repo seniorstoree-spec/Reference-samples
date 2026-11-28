@@ -1155,7 +1155,10 @@
                     <h3 class="text-xl font-black text-purple-900">{{ lang === 'ar' ? 'أصناف الدليل المحذوفة' : 'Deleted Catalog Products' }}</h3>
                     <p class="text-sm text-purple-700 mt-1">{{ lang === 'ar' ? 'يمكنك استعادة الصنف إلى دليل الأصناف أو حذفه نهائيًا.' : 'Restore a product to the catalog or permanently delete it.' }}</p>
                 </div>
-                <span class="bg-white border border-purple-200 rounded-lg px-3 py-2 font-bold">{{ formatNum(deletedCatalog.length) }}</span>
+                <div class="flex items-center gap-2">
+                    <span class="bg-white border border-purple-200 rounded-lg px-3 py-2 font-bold">{{ formatNum(deletedCatalog.length) }}</span>
+                    <button @click="permanentlyDeleteAllCatalog()" :disabled="deletedCatalog.length === 0" class="bg-red-600 hover:bg-red-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap">{{ lang === 'ar' ? 'حذف الكل نهائيًا' : 'Delete All Permanently' }}</button>
+                </div>
             </div>
             <div class="p-6">
                 <div v-if="deletedCatalog.length === 0" class="p-6 text-center text-gray-400 border rounded-lg">
@@ -4047,6 +4050,43 @@
                     this.deletedCatalog=this.deletedCatalog.filter(x=>this.getCatalogKey(x)!==key);
                     await this.persistAppState('permanent-delete-catalog');
                     this.showToast(this.lang==='ar'?'تم الحذف النهائي':'Permanently deleted');
+                },
+                async permanentlyDeleteAllCatalog() {
+                    const items = [...this.deletedCatalog];
+                    if (!items.length) return;
+                    const message = this.lang === 'ar'
+                        ? `سيتم حذف جميع الأصناف المحذوفة (${items.length}) نهائيًا، ولن يمكن استعادتها. هل تريد المتابعة؟`
+                        : `Permanently delete all ${items.length} deleted products? This cannot be undone.`;
+                    if (!window.confirm(message)) return;
+
+                    try {
+                        await this.upsertDeletedRegistry('catalog', items, true);
+                    } catch (registryError) {
+                        console.error('[Deleted Registry] Bulk permanent catalog deletion failed:', registryError);
+                        this.showToast(this.lang === 'ar'
+                            ? 'تعذر تثبيت الحذف النهائي على الخادم؛ لم يتم تفريغ قائمة المحذوفات.'
+                            : 'Could not persist permanent deletion on the server; Deleted Products was not cleared.', 'error');
+                        return;
+                    }
+
+                    this.deletedCatalog = [];
+                    const saved = await this.persistAppState('permanent-delete-catalog');
+                    if (!saved) {
+                        this.deletedCatalog = items;
+                        try {
+                            await this.upsertDeletedRegistry('catalog', items, false);
+                            await this.persistAppState('restore-catalog');
+                        } catch (rollbackError) {
+                            console.error('[Deleted Registry] Bulk permanent-delete rollback failed:', rollbackError);
+                        }
+                        this.showToast(this.lang === 'ar'
+                            ? 'تعذر حفظ الحذف النهائي؛ تمت إعادة الأصناف إلى قائمة المحذوفات.'
+                            : 'Could not save permanent deletion; products were returned to Deleted Products.', 'error');
+                        return;
+                    }
+                    this.showToast(this.lang === 'ar'
+                        ? `تم حذف جميع الأصناف نهائيًا (${items.length})`
+                        : `All deleted products were permanently removed (${items.length}).`);
                 },
                 formatDateInput(dateVal) {
                     if (!dateVal) return '';

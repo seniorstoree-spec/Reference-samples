@@ -4167,6 +4167,19 @@
                     const search = productName.trim().toLowerCase();
                     return this.productCatalog.some(i => i.name.trim().toLowerCase() === search || this.t(i.name).trim().toLowerCase() === search);
                 },
+                findCatalogProduct(productName) {
+                    const normalize = value => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+                    const search = normalize(productName);
+                    if (!search) return null;
+                    return this.productCatalog.find(item =>
+                        normalize(item.name) === search || normalize(this.t(item.name)) === search
+                    ) || null;
+                },
+                getProductIdentityKey(productName) {
+                    const normalize = value => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+                    const catalogProduct = this.findCatalogProduct(productName);
+                    return normalize(catalogProduct ? catalogProduct.name : productName);
+                },
                 t(key) {
                     if (!key) return '';
                     if (dictionary[key]) {
@@ -4487,6 +4500,21 @@
                         alert(this.lang === 'ar' ? 'يرجى اختيار صنف من القائمة' : 'Please select a product from the list');
                         return;
                     }
+
+                    const productName = String(this.form.productName).normalize('NFKC').trim().replace(/\s+/g, ' ');
+                    const productIdentity = this.getProductIdentityKey(productName);
+                    const productionDate = this.formatCalendarDate(this.parseCalendarDate(this.form.productionDate));
+                    const duplicate = productionDate && this.samples.some(sample =>
+                        this.getProductIdentityKey(sample.productName) === productIdentity &&
+                        this.formatCalendarDate(this.parseCalendarDate(sample.productionDate)) === productionDate
+                    );
+                    if (duplicate) {
+                        const dateLabel = this.formatDate(productionDate);
+                        this.showToast(this.lang === 'ar'
+                            ? `لا يمكن إضافة العينة: الصنف «${productName}» مسجل بالفعل بتاريخ الإنتاج ${dateLabel}.`
+                            : `Sample not added: “${productName}” is already registered with production date ${dateLabel}.`, 'error');
+                        return;
+                    }
                     
                     const batchNum = this.form.batchNumber.trim() === '' ? this.generateBatchNumber() : this.form.batchNumber;
                     
@@ -4501,7 +4529,10 @@
 
                     // Custom Product Save Logic
                     const trimmedName = this.form.productName.trim();
-                    if (!this.isProductInCatalog(trimmedName)) {
+                    const catalogProduct = this.findCatalogProduct(trimmedName);
+                    if (catalogProduct) {
+                        this.form.productName = catalogProduct.name;
+                    } else {
                         this.form.productName = trimmedName;
                         // Do not persist here. addSample() persists the catalog and the new sample
                         // together in one awaited transaction-like save. A second unawaited save here

@@ -4229,6 +4229,22 @@
                     const expiration = new Date(`${expirationDate}T00:00:00`);
                     if (isNaN(production.getTime()) || isNaN(expiration.getTime()) || expiration <= production) return [];
                     const schedule = [];
+                    const totalDays = this.calculateTotalShelfLife(productionDate, expirationDate);
+                    if (totalDays === 45) {
+                        const start = this.parseCalendarDate(productionDate);
+                        const checkpoints = [
+                            { daysAfterProduction: 30, stage: 'First Inspection After 30 Days' },
+                            { daysAfterProduction: 45, stage: 'Second Inspection 15 Days Later' }
+                        ];
+                        return checkpoints.map((checkpoint, index) => {
+                            const scheduled = new Date(Date.UTC(start.year, start.month - 1, start.day + checkpoint.daysAfterProduction));
+                            return {
+                                id: Date.now() + index + 1,
+                                stage: checkpoint.stage,
+                                scheduledDate: scheduled.toISOString().slice(0, 10)
+                            };
+                        });
+                    }
                     const originalDay = production.getDate();
                     for (let month = 1; month <= 1200; month++) {
                         const monthDate = new Date(production.getFullYear(), production.getMonth() + month, 1);
@@ -4246,6 +4262,10 @@
                     return schedule;
                 },
                 formatInspectionStage(stage) {
+                    const firstDayBased = String(stage || '').match(/^First Inspection After (\d+) Days$/);
+                    if (firstDayBased) return this.lang === 'ar' ? `الفحص الأول بعد ${firstDayBased[1]} يوم` : `First inspection after ${firstDayBased[1]} days`;
+                    const followUpDayBased = String(stage || '').match(/^Second Inspection (\d+) Days Later$/);
+                    if (followUpDayBased) return this.lang === 'ar' ? `الفحص الثاني بعد ${followUpDayBased[1]} يوم من الفحص الأول` : `Second inspection ${followUpDayBased[1]} days later`;
                     const monthly = String(stage || '').match(/^Monthly Inspection (\d+)$/);
                     if (monthly) return this.lang === 'ar' ? `فحص الشهر ${monthly[1]}` : `Month ${monthly[1]} Inspection`;
                     return this.t(stage);
